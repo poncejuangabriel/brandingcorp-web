@@ -74,3 +74,10 @@ git push origin main
 --text: #E0E0E0
 --white: #FFFFFF
 ```
+
+## Avisos de pedidos (tienda)
+- Cada pago confirmado → Stripe (webhook live `/stripe-webhook`) → worker `brandingcorp-checkout` → email por Resend
+- Remitente: pedidos@brandingcorp.es · Destino: secreto `PEDIDOS_EMAIL` del worker (no está en el repo; cambiar con `npx wrangler secret put PEDIDOS_EMAIL`)
+- Secretos del worker: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `RESEND_API_KEY`, `PEDIDOS_EMAIL`
+- DNS de Resend en IONOS: `resend._domainkey` (TXT), `send` (MX + TXT), `rsend` (CNAME)
+- Deploy del worker: `cd worker && npx wrangler deploy` (no se despliega con git push)
