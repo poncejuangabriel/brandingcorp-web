@@ -2,6 +2,7 @@
 const FOTO_MAX_BYTES = 15 * 1024 * 1024;
 const FOTO_TTL = 180 * 24 * 3600; // se borran solas a los 6 meses
 const FOTO_ID = /^[a-f0-9]{32}$/;
+const FOTO_MAX_POR_HORA = 20;
 
 // Nombre de los productos personalizados (chanclas, etc.)
 const NOMBRE = /^[\p{L}\p{N}][\p{L}\p{N} -]{0,11}$/u;
@@ -243,6 +244,14 @@ export default {
 
     // Subir foto: devuelve un id que la tienda guarda en el carrito
     if (pathname === '/foto' && request.method === 'POST') {
+      // Límite por IP para que nadie use el worker como almacén de fotos gratis
+      const ipFoto = request.headers.get('CF-Connecting-IP') || 'desconocida';
+      const rlKey = `rl-foto:${ipFoto}:${Math.floor(Date.now() / 3600000)}`;
+      const subidas = Number(await env.FOTOS.get(rlKey)) || 0;
+      if (subidas >= FOTO_MAX_POR_HORA) {
+        return new Response(JSON.stringify({ error: 'Has subido demasiadas fotos. Espera un rato y vuelve a probar.' }), { status: 429, headers });
+      }
+      await env.FOTOS.put(rlKey, String(subidas + 1), { expirationTtl: 3700 });
       const bytes = new Uint8Array(await request.arrayBuffer());
       if (bytes.length > FOTO_MAX_BYTES) {
         return new Response(JSON.stringify({ error: 'La foto pesa demasiado (máximo 15 MB).' }), { status: 413, headers });
@@ -392,8 +401,11 @@ export default {
       // Crear sesión de Stripe Checkout
       const body = new URLSearchParams();
       body.append('mode', 'payment');
-      body.append('success_url', success_url || 'https://brandingcorp.es/g/' + gym_id + '/?pedido=ok');
-      body.append('cancel_url', cancel_url || 'https://brandingcorp.es/g/' + gym_id + '/');
+      // Tras pagar solo se vuelve a la propia tienda (nada de redirigir a webs de terceros)
+      const tienda = 'https://brandingcorp.es/g/' + gym_id + '/';
+      const propia = u => typeof u === 'string' && u.startsWith(tienda) ? u : null;
+      body.append('success_url', propia(success_url) || tienda + '?pedido=ok');
+      body.append('cancel_url', propia(cancel_url) || tienda);
       body.append('locale', 'es');
       // En el pago (Stripe → Pagos → el pedido → Metadatos) aparece el enlace a cada foto, etc.
       const meta = (k, v) => {
