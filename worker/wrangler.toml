@@ -12,3 +12,10 @@ id = "2cf76184d5c14d2da96b7b7c89dac9c6"
 binding = "VALES"
 database_name = "brandingcorp-vales"
 database_id = "30af8aac-3007-4a3d-86c4-3b56aba5a314"
+
+# Email de aviso por cada pedido (ruta /stripe-webhook). Secretos, NO van aquí:
+#   npx wrangler secret put STRIPE_WEBHOOK_SECRET   (whsec_... del webhook en Stripe)
+#   npx wrangler secret put RESEND_API_KEY          (re_... de resend.com)
+# Para cambiar a quién llega (varios separados por coma):
+# [vars]
+# PEDIDOS_EMAIL = "contacto@brandingcorp.es"

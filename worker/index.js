@@ -84,6 +84,128 @@ async function valeBuscar(env, gymId, codigoCliente, ip, liberar) {
   return vale;
 }
 
+// ── Aviso de pedido por email ───────────────────────────────────────────────────
+// Stripe llama a /stripe-webhook cuando se confirma un pago y el worker manda por Resend
+// un email con todo lo que hay que preparar. Secretos (wrangler secret put):
+//   STRIPE_WEBHOOK_SECRET  whsec_... del endpoint del webhook en Stripe
+//   RESEND_API_KEY         re_... de resend.com (dominio brandingcorp.es verificado)
+// Opcionales (vars): PEDIDOS_EMAIL (a quién llega) y PEDIDOS_FROM (remitente).
+const PEDIDOS_EMAIL = 'contacto@brandingcorp.es';
+const PEDIDOS_FROM = 'BrandingCorp Pedidos <pedidos@brandingcorp.es>';
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const euros = cents => (cents / 100).toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
+
+// Firma del webhook: HMAC-SHA256 de "timestamp.cuerpo" con el secreto whsec_
+async function stripeFirmaValida(cuerpo, cabecera, secreto) {
+  if (!cabecera || !secreto) return false;
+  const partes = cabecera.split(',').map(p => p.split('='));
+  const t = partes.find(([k]) => k === 't')?.[1];
+  const firmas = partes.filter(([k]) => k === 'v1').map(([, v]) => v);
+  if (!t || !firmas.length || Math.abs(Date.now() / 1000 - Number(t)) > 300) return false;
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secreto), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${t}.${cuerpo}`)));
+  const hex = [...mac].map(b => b.toString(16).padStart(2, '0')).join('');
+  return firmas.some(f => f.length === hex.length && [...f].reduce((d, c, i) => d | (c.charCodeAt(0) ^ hex.charCodeAt(i)), 0) === 0);
+}
+
+async function emailPedido(env, session) {
+  const { data: li } = await stripeApi(env, 'GET', `checkout/sessions/${session.id}/line_items?limit=100&expand[]=data.price.product`);
+  const lineas = (li.data || []).map(l => ({
+    nombre: l.description || l.price?.product?.name || 'Producto',
+    detalle: l.price?.product?.description || '',
+    qty: l.quantity,
+    total: l.amount_total,
+  }));
+
+  const meta = session.metadata || {};
+  const gymId = meta.gym_id || 'desconocido';
+  let gymNombre = gymId;
+  try {
+    const cfg = await (await fetch(`https://brandingcorp.es/g/${gymId}/config.json`)).json();
+    gymNombre = cfg.gym?.name || gymId;
+  } catch { /* sin nombre bonito, vale el id */ }
+
+  const c = session.customer_details || {};
+  const a = c.address || {};
+  const direccion = [a.line1, a.line2, [a.postal_code, a.city].filter(Boolean).join(' '), a.state, a.country].filter(Boolean).join(', ');
+  const nif = (c.tax_ids || []).map(t => t.value).join(', ');
+  const fotos = Object.keys(meta).filter(k => k.startsWith('foto_')).sort().map(k => meta[k]);
+  const urlStripe = `https://dashboard.stripe.com/${session.livemode ? '' : 'test/'}` +
+    (session.payment_intent ? `payments/${session.payment_intent}` : `checkout/sessions/${session.id}`);
+  const prueba = session.livemode ? '' : '[PRUEBA] ';
+
+  const fila = (k, v) => v ? `<tr><td style="padding:4px 12px 4px 0;color:#666;vertical-align:top">${esc(k)}</td><td style="padding:4px 0">${v}</td></tr>` : '';
+  const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#111;max-width:600px">
+<h2 style="margin:0 0 4px">${esc(prueba)}Nuevo pedido · ${esc(gymNombre)}</h2>
+<p style="margin:0 0 16px;color:#666">${esc(new Date(session.created * 1000).toLocaleString('es-ES', { timeZone: 'Europe/Madrid' }))}</p>
+<h3 style="margin:16px 0 8px;border-bottom:2px solid #C41C1C;padding-bottom:4px">Qué preparar</h3>
+<table style="border-collapse:collapse;width:100%">${lineas.map(l => `<tr>
+<td style="padding:8px 8px 8px 0;border-bottom:1px solid #eee;vertical-align:top;font-weight:bold;white-space:nowrap">${l.qty} ×</td>
+<td style="padding:8px 0;border-bottom:1px solid #eee"><b>${esc(l.nombre)}</b>${l.detalle ? `<br><span style="color:#444">${esc(l.detalle)}</span>` : ''}</td>
+<td style="padding:8px 0 8px 8px;border-bottom:1px solid #eee;text-align:right;white-space:nowrap">${esc(euros(l.total))}</td></tr>`).join('')}
+<tr><td></td><td style="padding:8px 0;text-align:right"><b>Total</b></td><td style="padding:8px 0 8px 8px;text-align:right"><b>${esc(euros(session.amount_total || 0))}</b></td></tr></table>
+${fotos.length ? `<h3 style="margin:16px 0 8px;border-bottom:2px solid #C41C1C;padding-bottom:4px">Fotos para imprimir</h3><ul>${fotos.map(f => {
+    const m = f.match(/^(.*): (https:\/\/\S+)$/);
+    return m ? `<li>${esc(m[1])}: <a href="${esc(m[2])}">ver / descargar foto</a></li>` : `<li>${esc(f)}</li>`;
+  }).join('')}</ul>` : ''}
+${meta.vale ? `<p><b>Vale canjeado:</b> ${esc(meta.vale)}</p>` : ''}
+<h3 style="margin:16px 0 8px;border-bottom:2px solid #C41C1C;padding-bottom:4px">Cliente</h3>
+<table style="border-collapse:collapse">${fila('Nombre', esc(c.name))}${fila('Email', c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : '')}${fila('Teléfono', esc(c.phone))}${fila('Dirección', esc(direccion))}${fila('NIF/CIF', esc(nif))}</table>
+<p style="margin-top:24px"><a href="${esc(urlStripe)}" style="background:#C41C1C;color:#fff;padding:10px 16px;text-decoration:none;border-radius:2px">Ver el pedido en Stripe</a></p>
+<p style="color:#999;font-size:12px">Responde a este email para escribir directamente al cliente.</p></div>`;
+
+  const texto = [
+    `${prueba}Nuevo pedido · ${gymNombre}`, '',
+    'QUÉ PREPARAR:',
+    ...lineas.map(l => `- ${l.qty} × ${l.nombre}${l.detalle ? ` (${l.detalle})` : ''}: ${euros(l.total)}`),
+    `Total: ${euros(session.amount_total || 0)}`,
+    ...(fotos.length ? ['', 'FOTOS:', ...fotos.map(f => '- ' + f)] : []),
+    ...(meta.vale ? ['', 'Vale: ' + meta.vale] : []),
+    '', 'CLIENTE:', c.name, c.email, c.phone, direccion, nif ? 'NIF/CIF: ' + nif : null,
+    '', 'Stripe: ' + urlStripe,
+  ].filter(v => v != null && v !== false).join('\n');
+
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { 'Authorization': 'Bearer ' + env.RESEND_API_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      from: env.PEDIDOS_FROM || PEDIDOS_FROM,
+      to: (env.PEDIDOS_EMAIL || PEDIDOS_EMAIL).split(',').map(s => s.trim()),
+      reply_to: c.email || undefined,
+      subject: `${prueba}🛒 Pedido ${gymNombre} · ${euros(session.amount_total || 0)} · ${c.name || c.email || 'cliente'}`,
+      html,
+      text: texto,
+    }),
+  });
+  if (!res.ok) throw new Error('Resend ' + res.status + ': ' + await res.text());
+}
+
+async function stripeWebhook(request, env) {
+  const cuerpo = await request.text();
+  if (!(await stripeFirmaValida(cuerpo, request.headers.get('Stripe-Signature'), env.STRIPE_WEBHOOK_SECRET))) {
+    return new Response('Firma no válida', { status: 400 });
+  }
+  const evento = JSON.parse(cuerpo);
+  const session = evento.data?.object;
+  const pagado = evento.type === 'checkout.session.async_payment_succeeded' ||
+    (evento.type === 'checkout.session.completed' && session?.payment_status !== 'unpaid');
+  if (!pagado) return new Response('ignorado');
+
+  // El vale del pedido queda usado ya (antes solo se marcaba al volver a consultarlo)
+  if (env.VALES) {
+    await env.VALES.prepare("UPDATE vales SET estado = 'usado', usado_at = ? WHERE session_id = ? AND estado = 'reservado'")
+      .bind(Date.now(), session.id).run().catch(() => {});
+  }
+
+  // Stripe puede repetir el aviso: un solo email por pedido
+  const marca = 'pedido-avisado:' + session.id;
+  if (await env.FOTOS.get(marca)) return new Response('ya avisado');
+  await emailPedido(env, session); // si falla, Stripe lo reintenta
+  await env.FOTOS.put(marca, '1', { expirationTtl: 60 * 24 * 3600 });
+  return new Response('ok');
+}
+
 // Detecta el formato por los primeros bytes, sin fiarse de lo que diga el navegador
 function fotoType(b) {
   if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
@@ -109,6 +231,15 @@ export default {
     }
 
     const { pathname } = new URL(request.url);
+
+    // Stripe avisa de cada pago confirmado → email con el pedido
+    if (pathname === '/stripe-webhook' && request.method === 'POST') {
+      try {
+        return await stripeWebhook(request, env);
+      } catch (err) {
+        return new Response('Error: ' + err.message, { status: 500 });
+      }
+    }
 
     // Subir foto: devuelve un id que la tienda guarda en el carrito
     if (pathname === '/foto' && request.method === 'POST') {
