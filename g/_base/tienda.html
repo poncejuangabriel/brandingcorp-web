@@ -120,7 +120,7 @@ body{background:var(--bg);font-family:Montserrat,system-ui,sans-serif;color:#fff
 .vale-row button{font-family:Montserrat,sans-serif;font-size:11px;font-weight:800;letter-spacing:1.5px;background:transparent;color:#fff;border:1px solid var(--border);border-radius:2px;padding:0 14px;cursor:pointer;}
 .vale-row button:disabled{opacity:.5;}
 .vale-msg{font-size:11px;font-weight:600;line-height:1.5;margin-top:8px;color:var(--text-muted);}
-.vale-msg.err{color:#E5534B;}
+.vale-msg.err,.vale-msg .err{color:#E5534B;}
 .vale-ok{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12px;font-weight:700;color:var(--gold);letter-spacing:.5px;}
 .vale-ok button{background:none;border:none;color:var(--text-muted);font-size:18px;cursor:pointer;padding:0 4px;}
 .vale-hint{display:inline-block;margin-top:28px;font-size:12px;font-weight:600;color:#fff;border:1px solid var(--gold);padding:10px 14px;border-radius:2px;line-height:1.5;}
@@ -204,7 +204,7 @@ body{background:var(--bg);font-family:Montserrat,system-ui,sans-serif;color:#fff
     <h1 id="heroTitle"></h1>
     <p class="hero-sub" id="heroDesc"></p>
     <div class="hero-meta" id="heroMeta"></div>
-    <div class="vale-hint" id="valeHint" style="display:none;">🎁 <strong>¿Tienes un vale de premio?</strong> Añade tu premio al carrito y escribe el código en el carrito.</div>
+    <div class="vale-hint" id="valeHint" style="display:none;">🎁 <strong>¿Tienes un vale de premio?</strong> Su valor se descuenta de lo que elijas: escribe el código en el carrito.</div>
   </div>
 </section>
 
@@ -611,9 +611,18 @@ function valeProducto() {
   return vale && (window._products || []).find(p => p.id === vale.producto);
 }
 
+// Valor del vale: el precio del producto del premio (lo manda el servidor al comprobarlo)
+function valeValor() {
+  if (!vale) return 0;
+  if (vale.valor > 0) return vale.valor;
+  const p = valeProducto();
+  return p ? p.price : 0;
+}
+
+// Se descuenta el valor del vale de lo que haya en el carrito, sin pasar de 0
 function valeDescuento() {
-  const item = vale && cart.find(i => i.id === vale.producto);
-  return item ? item.price : 0;
+  const subtotal = cart.reduce((s, i) => s + i.price * i.qty, 0);
+  return Math.min(valeValor(), subtotal);
 }
 
 function renderVale() {
@@ -623,11 +632,13 @@ function renderVale() {
   if (vale) {
     const p = valeProducto();
     const nombre = p ? (p.card_name || p.name) : vale.producto;
-    const enCarrito = cart.some(i => i.id === vale.producto);
+    const fmt = n => n.toFixed(2).replace('.', ',') + ' €';
+    const valor = valeValor(), desc = valeDescuento();
     box.innerHTML = `
-      <div class="vale-ok"><span>🎁 VALE ${vale.codigo}: ${nombre.toUpperCase()} GRATIS${enCarrito ? ` (−${valeDescuento().toFixed(2).replace('.', ',')} €)` : ''}</span>
+      <div class="vale-ok"><span>🎁 VALE ${vale.codigo}: −${fmt(desc)}</span>
         <button onclick="quitarVale()" aria-label="Quitar vale">×</button></div>
-      ${enCarrito ? '' : `<div class="vale-msg err">Añade al carrito ${nombre} para usar tu vale.</div>`}`;
+      <div class="vale-msg">Tu vale (${nombre}) vale ${fmt(valor)}: lo puedes gastar en lo que quieras de la tienda.${desc < valor
+        ? ` <span class="err">Ahora usas ${fmt(desc)}; el resto del vale se pierde al pagar, así que añade algo más si quieres aprovecharlo.</span>` : ''}</div>`;
     return;
   }
   if (box.querySelector('#valeInput')) return; // no borrar lo que se está escribiendo
@@ -657,7 +668,7 @@ async function aplicarVale() {
     const data = await res.json();
     btn.disabled = false;
     if (!data.ok) { msg.className = 'vale-msg err'; msg.textContent = data.error || 'No se ha podido comprobar el vale.'; return; }
-    vale = { codigo: data.codigo, producto: data.producto };
+    vale = { codigo: data.codigo, producto: data.producto, valor: data.valor };
     localStorage.setItem('bc_vale_' + gymId, JSON.stringify(vale));
     renderCart();
   } catch (err) {

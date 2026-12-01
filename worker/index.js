@@ -8,11 +8,18 @@ const FOTO_MAX_POR_HORA = 20;
 const NOMBRE = /^[\p{L}\p{N}][\p{L}\p{N} -]{0,11}$/u;
 
 // ── Vales de premio (tabla "vales" en D1, ver schema.sql) ──────────────────────
-// Cada código regala 1 unidad de un producto, una sola vez. El código se reserva al ir a pagar
+// Cada código vale lo que cuesta su producto de premio (columna "producto") y se descuenta de
+// cualquier compra en la tienda, una sola vez. El código se reserva al ir a pagar
 // y queda usado cuando Stripe confirma el pedido; si el cliente abandona el pago, se libera.
 const VALE_MAX_FALLOS = 5;
 const VALE_VENTANA_MS = 15 * 60 * 1000;
 const normalizarVale = c => (typeof c === 'string' ? c : '').toUpperCase().replace(/[\s-]/g, '');
+
+// Valor del vale en céntimos: el precio actual del producto del premio en el catálogo
+const valeValorCent = (catalog, vale) => {
+  const p = (catalog || []).find(x => x.id === vale.producto);
+  return p && p.price > 0 ? Math.round(p.price * 100) : 0;
+};
 
 class ValeError extends Error {
   constructor(message, status = 400, motivo = 'error') { super(message); this.status = status; this.motivo = motivo; }
@@ -287,7 +294,10 @@ export default {
       try {
         const { gym_id, codigo } = await request.json();
         const vale = await valeBuscar(env, String(gym_id || ''), codigo, ip, false);
-        return new Response(JSON.stringify({ ok: true, codigo: vale.visible, producto: vale.producto }), { headers });
+        const catalog = (await (await fetch(`https://brandingcorp.es/g/${gym_id}/config.json?v=${Date.now()}`, { cf: { cacheTtl: 0 } })).json()).products;
+        const valor = valeValorCent(catalog, vale);
+        if (!valor) throw new ValeError(`El vale ${vale.visible} no se puede usar ahora mismo. Escríbenos y lo solucionamos.`, 400, 'sin_valor');
+        return new Response(JSON.stringify({ ok: true, codigo: vale.visible, producto: vale.producto, valor: valor / 100 }), { headers });
       } catch (err) {
         if (err instanceof ValeError) return new Response(JSON.stringify({ error: err.message, motivo: err.motivo }), { status: err.status, headers });
         return new Response(JSON.stringify({ error: 'Error interno: ' + err.message }), { status: 500, headers });
@@ -369,24 +379,34 @@ export default {
         });
       }
 
-      // Vale de premio: 1 unidad del producto del vale pasa a 0 €. Se reserva aquí de forma
-      // atómica (solo una petición puede pasarlo de "libre" a "reservado").
+      // Vale de premio: vale lo que cuesta su producto en el catálogo (p. ej. la gorra, 15 €) y ese
+      // importe se descuenta de lo que haya en el carrito, sea el producto que sea. Se reserva aquí
+      // de forma atómica (solo una petición puede pasarlo de "libre" a "reservado").
       let vale = null;
+      let valeValor = 0, valeUsado = 0; // céntimos
       if (valeCodigo) {
         vale = await valeBuscar(env, gym_id, valeCodigo, ip, true);
-        const i = line_items.findIndex(l => l.id === vale.producto);
-        if (i < 0) {
-          const premio = catalog.find(p => p.id === vale.producto);
-          throw new ValeError(`Para usar el vale ${vale.visible} añade al carrito: ${premio ? premio.name : vale.producto}.`, 400, 'falta_producto');
+        valeValor = valeValorCent(catalog, vale);
+        if (!valeValor) throw new ValeError(`El vale ${vale.visible} no se puede usar ahora mismo. Escríbenos y lo solucionamos.`, 400, 'sin_valor');
+        // El descuento se aplica unidad a unidad, empezando por la más cara
+        let resto = valeValor;
+        for (const l of [...line_items].sort((a, b) => b.price_data.unit_amount - a.price_data.unit_amount)) {
+          while (resto > 0 && l.quantity > 0 && l.price_data.unit_amount > 0) {
+            const d = Math.min(resto, l.price_data.unit_amount);
+            resto -= d; valeUsado += d;
+            l.quantity--;
+            line_items.splice(line_items.indexOf(l) + 1, 0, {
+              ...l,
+              quantity: 1,
+              price_data: {
+                ...l.price_data,
+                unit_amount: l.price_data.unit_amount - d,
+                product_data: { ...l.price_data.product_data, name: `${l.price_data.product_data.name} · Vale ${vale.visible} (−${euros(d)})` },
+              },
+            });
+          }
         }
-        const l = line_items[i];
-        const gratis = {
-          ...l,
-          quantity: 1,
-          price_data: { ...l.price_data, unit_amount: 0, product_data: { ...l.price_data.product_data, name: `${l.price_data.product_data.name} · Vale ${vale.visible}` } },
-        };
-        if (l.quantity > 1) { l.quantity--; line_items.splice(i + 1, 0, gratis); }
-        else line_items[i] = gratis;
+        for (let i = line_items.length - 1; i >= 0; i--) if (line_items[i].quantity < 1) line_items.splice(i, 1);
 
         const r = await env.VALES.prepare("UPDATE vales SET estado = 'reservado', session_id = NULL, reservado_at = ? WHERE codigo = ? AND estado = 'libre'")
           .bind(Date.now(), vale.codigo).run();
@@ -413,7 +433,7 @@ export default {
         if (hayPago) body.append(`payment_intent_data[metadata][${k}]`, v);
       };
       meta('gym_id', gym_id || 'desconocido');
-      if (vale) meta('vale', `${vale.visible} → ${vale.producto} (gratis)`);
+      if (vale) meta('vale', `${vale.visible} (valor ${euros(valeValor)}, premio: ${vale.producto}) → descontado ${euros(valeUsado)}`);
       fotos.forEach((f, i) => meta(`foto_${i + 1}`, f));
       nombres.forEach((n, i) => meta(`nombre_${i + 1}`, n));
       modelos.forEach((m, i) => meta(`modelo_${i + 1}`, m));

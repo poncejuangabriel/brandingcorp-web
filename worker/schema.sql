@@ -1,9 +1,10 @@
--- Vales de premio: cada código regala 1 unidad de un producto de la tienda, una sola vez
+-- Vales de premio: cada código vale el precio de un producto de la tienda (el premio) y se
+-- descuenta de cualquier compra, una sola vez
 CREATE TABLE IF NOT EXISTS vales (
   codigo       TEXT PRIMARY KEY,      -- normalizado: mayúsculas, sin guiones ni espacios (XYZAB12)
   visible      TEXT NOT NULL,         -- como va impreso (XYZ-AB12)
   campana      TEXT NOT NULL,         -- id de la tienda (coragem); permite tandas para otras academias
-  producto     TEXT NOT NULL,         -- id del producto en g/<campana>/config.json
+  producto     TEXT NOT NULL,         -- id del producto del premio en g/<campana>/config.json (su precio = valor del vale)
   estado       TEXT NOT NULL DEFAULT 'libre',  -- libre | reservado (pago en curso) | usado
   session_id   TEXT,                  -- sesión de Stripe que lo tiene reservado o lo usó
   reservado_at INTEGER,

@@ -1,4 +1,5 @@
-Aquí van los CSV con los códigos (codigo,producto). Esta carpeta NO se sube a GitHub (el repo es público).
+Aquí van los CSV con los códigos (codigo,producto). El vale vale lo que cuesta ese producto en la tienda
+(p. ej. gorra = 15 €) y el ganador lo descuenta de lo que quiera comprar. Esta carpeta NO se sube a GitHub (el repo es público).
 Ejemplo de coragem.csv:
   codigo,producto
   XYZ-AB12,camiseta
