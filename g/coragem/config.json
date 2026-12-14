@@ -451,6 +451,22 @@
       "hidden": true
     },
     {
+      "id": "lienzo",
+      "name": "Lienzo Pintado a Mano",
+      "desc": "Tu foto favorita, convertida en un cuadro que parece salido del pincel de un artista. Lo imprimimos en UV sobre lienzo con efecto de pintura a mano, con esas pinceladas que le dan vida y textura a cada detalle.<br><br>Perfecto para tu graduación, la foto con tu profe, tu primera medalla o ese grupo del tatami que se ha convertido en familia. Queda genial en casa, en la oficina o en la academia, y es un regalo que nadie espera.<br><br><b>Medida:</b> 18x24 cm.<br><b>Técnica:</b> impresión UV sobre lienzo, acabado símil pintado a mano.<br><br>Al añadirlo al carrito subes la foto que quieras.",
+      "price": 25,
+      "category": "accesorios",
+      "badge": "NUEVO",
+      "emoji": "🎨",
+      "sizes": [
+        "18x24"
+      ],
+      "images": [
+        "img/lienzo.webp"
+      ],
+      "needs_photo": true
+    },
+    {
       "id": "parches-kimono",
       "name": "Kit Parches Kimono",
       "desc": "Kit de parches y servicio de estampado en tu kimono: tu nombre personalizado, logo grande con «Coragem Jiu-Jitsu», dos logos pequeños y otro «Coragem Jiu-Jitsu» pequeño. Tras la compra, deja tu kimono limpio en la academia y te lo estampamos.",
