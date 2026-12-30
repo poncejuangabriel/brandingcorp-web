@@ -11,3 +11,5 @@ Voces fijas: narrador y dueño del gimnasio = sid 5; socia = sid 1. Velocidad 1.
 Pronunciación: escribir "onláin" y "estoc" en el texto hablado, "Branding Corp" en dos palabras y "doble equis ele" para XXL. En pantalla se escribe normal.
 Las preguntas de sí o no pueden salir sin entonación: mejor usar preguntas con qué, cómo, cuántas.
 Al final, transcribir el audio ya mezclado y comprobar cada frase. Ignorar repeticiones al final de una transcripción corta.
+
+- `lista.py guion.json carpeta`: narración nueva desde una lista [[frase, pausa después, velocidad]]; escribe voz.wav y t.json y muestra las pausas internas para sincronizar objetos con palabras. Tarda unos 10 min con 8 frases.
