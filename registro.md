@@ -6,3 +6,4 @@
 | 2027-01-02 | 2027-01-02_personajes_otro_gimnasio.mp4 | ¿Qué haces ahí metido? | Personajes, episodio 1: cien camisetas sin vender y la socia que va a otro gimnasio |
 | 2027-01-04 | fotos/llavero_1 a 5.jpg | Este llavero abre enlaces | Carrusel con fotos reales: llavero NFC |
 | 2027-01-08 | fotos/sudadera_1 a 4.jpg | Sudadera con mensaje | Carrusel con fotos reales: sudadera estampada |
+| 2027-01-15 | 2027-01-15_delantal_cocinero.mp4 | ¿Qué hay debajo de este papel? | Video real del taller: delantal estampado, la próxima la de tu gimnasio |
